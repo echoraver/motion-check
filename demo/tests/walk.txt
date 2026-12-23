@@ -1,0 +1,5 @@
+# start walking, record two strides once he is up to speed (starts and stops are their own tests)
+40 hold walk 160
+70 mark
++120 stop
++1 end

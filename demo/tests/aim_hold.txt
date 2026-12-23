@@ -1,0 +1,5 @@
+5  eval set("bad_pose", true)
+30 mark
+35 press aim
++50 release aim
++30 end

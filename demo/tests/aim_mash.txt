@@ -1,0 +1,8 @@
+5  eval set("smooth_aim", false)
+30 mark
+35 tap aim 8
++30 mash aim 5 4 4
++40 hold aim 40
++20 press aim
++40 release aim
++40 end

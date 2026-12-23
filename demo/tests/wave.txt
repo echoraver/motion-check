@@ -1,0 +1,3 @@
+30 mark
+35 eval play_clip("wave_pop")
++45 end
