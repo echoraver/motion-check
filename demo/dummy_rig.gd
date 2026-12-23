@@ -6,6 +6,7 @@ extends Node3D
 ##   aim_in / aim_hold / aim_out   both arms raise forward to a two-hand hold and back
 ##   aim_in_wrong / aim_hold_wrong / aim_out_wrong   the same, but out to the sides (for the ghost test)
 ##   wave_pop    a wave with ONE bad frame: the forearm jumps 70 degrees and back
+## The right hand has fingers (Godot humanoid names) for the grip tests.
 
 const WALK_SPEED := 1.0    # metres per second that matches the walk's stride
 const LEG := 0.84          # hip to ankle
@@ -23,6 +24,22 @@ const BONES := [
 	["LeftFoot", "LeftLowerLeg", Vector3(0, -0.42, 0)], ["LeftToes", "LeftFoot", Vector3(0, -0.06, -0.12)],
 	["RightUpperLeg", "Hips", Vector3(0.1, -0.05, 0)], ["RightLowerLeg", "RightUpperLeg", Vector3(0, -0.42, 0)],
 	["RightFoot", "RightLowerLeg", Vector3(0, -0.42, 0)], ["RightToes", "RightFoot", Vector3(0, -0.06, -0.12)],
+	# right hand fingers (the hand that holds things in the grip tests); the palm faces -X, the thumb is in front (-Z)
+	["RightThumbMetacarpal", "RightHand", Vector3(-0.015, -0.02, -0.03)],
+	["RightThumbProximal", "RightThumbMetacarpal", Vector3(-0.012, -0.035, -0.012)],
+	["RightThumbDistal", "RightThumbProximal", Vector3(-0.006, -0.03, -0.004)],
+	["RightIndexProximal", "RightHand", Vector3(0, -0.09, -0.027)],
+	["RightIndexIntermediate", "RightIndexProximal", Vector3(0, -0.042, 0)],
+	["RightIndexDistal", "RightIndexIntermediate", Vector3(0, -0.026, 0)],
+	["RightMiddleProximal", "RightHand", Vector3(0, -0.095, -0.009)],
+	["RightMiddleIntermediate", "RightMiddleProximal", Vector3(0, -0.046, 0)],
+	["RightMiddleDistal", "RightMiddleIntermediate", Vector3(0, -0.028, 0)],
+	["RightRingProximal", "RightHand", Vector3(0, -0.09, 0.009)],
+	["RightRingIntermediate", "RightRingProximal", Vector3(0, -0.042, 0)],
+	["RightRingDistal", "RightRingIntermediate", Vector3(0, -0.026, 0)],
+	["RightLittleProximal", "RightHand", Vector3(0, -0.082, 0.026)],
+	["RightLittleIntermediate", "RightLittleProximal", Vector3(0, -0.033, 0)],
+	["RightLittleDistal", "RightLittleIntermediate", Vector3(0, -0.022, 0)],
 ]
 
 var skel: Skeleton3D
@@ -72,7 +89,17 @@ func _body() -> void:
 			to = Vector3(0, 0.2, 0)
 		if b[0] == "Hips":
 			to = Vector3(0, 0.12, 0)
+		var finger: bool = b[1].contains("Thumb") or b[1].contains("Index") or b[1].contains("Middle") \
+			or b[1].contains("Ring") or b[1].contains("Little") or (b[1] == "RightHand")
+		if b[0] == "RightHand":
+			to = Vector3(0, -0.085, 0)
+		elif finger and kids.is_empty():
+			to = b[2] * 0.75
 		var r := 0.13 if b[0] in ["Hips", "Spine", "Chest"] else (0.1 if b[0] == "Head" else 0.045)
+		if finger:
+			r = 0.009
+		elif b[0] == "RightHand":
+			r = 0.028
 		var mi := MeshInstance3D.new()
 		var cm := CapsuleMesh.new()
 		cm.radius = r

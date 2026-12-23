@@ -44,7 +44,13 @@ var S := {
 	"stretch_tol": 0.04, "fold_min": 20.0, "knee_back": 0.02,
 	"state": "", "state_lib": "",
 	"compare": "", "mirror": false, "diff_tol": 0.08, "ghost_body": "auto",
+	"hold": "", "hold_hand": "r_hand", "hold_when": "", "hold_skeleton": "", "grip": "", "touch": [], "finger_radius": 0.009,
+	"touch_gap": 0.01, "touch_in": 0.006, "slip_tol": 0.01, "slip_deg": 4.0,
+	"fp": false, "fp_when": "", "fp_near": 0.04, "fp_safe": 0.03, "fp_clip": ["l_hand", "r_hand", "l_forearm", "r_forearm"],
+	"fp_keep": ["hold"], "only": [],
 }
+const Surface := preload("grip/mc_surface.gd")
+const Grip := preload("grip/mc_grip_pose.gd")
 
 var lvl: Node
 var ch: Node3D
@@ -76,6 +82,17 @@ var nopix := false             # --headless: no pictures, numbers and reports on
 var ghost_body := []           # [MeshInstance3D, link] see-through limbs for a ghost file that has no mesh
 var ghost_lines: MeshInstance3D
 var hud: Label
+var e_hold: Expression
+var e_hold_when: Expression
+var e_fp_when: Expression
+var hold_bone := -1
+var hskel: Skeleton3D          # the skeleton of the holding hand (first-person arms can be their own rig)
+var e_hold_skel: Expression
+var hold_chains := []          # finger chains (bone indices) of the holding hand
+var hold_tips := {}            # tip bone index -> true for the fingers that must touch
+var hold_surf = null           # mc_surface of the held object
+var hold_obj: Node3D
+var own_hold := {}             # the held object's frame data, read with the final pose
 var e_label: Expression
 var e_grip: Expression
 var e_gclock: Expression
@@ -176,11 +193,18 @@ func _build_scene() -> void:
 		if m.size() > best:
 			best = m.size(); skel = c; bone_idx = m
 	# modifiers (IK, look-at, gadget arms) only show in the pose the skeleton hands to the skin: read it there
-	skel.skeleton_updated.connect(func(): own_pose = _world(skel, bone_idx))
+	skel.skeleton_updated.connect(func():
+		own_pose = _world(skel, bone_idx)
+		if hskel == null or hskel == skel:
+			own_hold = _hold_read())
+	e_hold = _expr(S.hold) if S.hold != "" else null
+	e_hold_when = _expr(S.hold_when) if S.hold_when != "" else null
+	e_hold_skel = _expr(S.hold_skeleton) if S.hold_skeleton != "" else null
 	own_lines = _lines(Color(0.2, 0.9, 1.0))
 	own_lines.visible = bool(S.own_sticks)
 	e_label = _expr(S.label)
 	e_grip = _expr(S.grip_when)
+	e_fp_when = _expr(S.fp_when) if S.fp_when != "" else null
 	e_gclock = _expr(S.ghost_clock)
 	e_gvis = _expr(S.ghost_visible)
 	if S.ghost_fbx != "":
@@ -604,6 +628,10 @@ func _sample(gvis: bool) -> void:
 	for r in p:
 		lp[r] = inv * (p[r] as Vector3)
 	s["lp"] = lp
+	if not own_hold.is_empty() and (e_hold_when == null or bool(_ev(e_hold_when, true))):
+		s["hold"] = own_hold
+	if S.fp and cam and (e_fp_when == null or bool(_ev(e_fp_when, true))):
+		s["fp"] = _fp_read(p)
 	s["state"] = _state_name(_ev(e_state, null)) if e_state else ""
 	s["floor"] = bool(_ev(e_floor, false)) if e_floor else (ch.is_on_floor() if ch is CharacterBody3D else true)
 	if cmp_lines:
@@ -806,12 +834,172 @@ func _analyse() -> void:
 		report_lines.append("Gap to the pack figure, mean/max cm (%d frames): %s" % [gsum.values()[0].size(), ", ".join(parts)])
 	_analyse_feet(tele)
 	_analyse_joints(tele)
+	_analyse_hold()
+	if not (S.only as Array).is_empty():   # report only these kinds of flag
+		flags = flags.filter(func(fl): return S.only.has(fl.kind))
+		for fr in marks.keys():
+			marks[fr] = marks[fr].filter(func(m): return S.only.has(m.kind))
+			if marks[fr].is_empty():
+				marks.erase(fr)
 	_analyse_compare()
 	_analyse_transitions(tele)
 	flags.sort_custom(func(a, b): return _score(a) > _score(b))
 
 
 ## Floating: on the floor but both toes well above the ground. Sinking: a toe below the ground.
+# ---------------------------------------------------------------- held object, fingers, first-person view
+
+## Found on the first frame the held object exists (first-person arms and held items are often made at run time).
+func _hold_setup() -> bool:
+	var hs = _ev(e_hold_skel, null) if e_hold_skel else skel
+	if not (hs is Skeleton3D):
+		return false
+	hskel = hs
+	var hb: String = S.hold_hand
+	hold_bone = bone_idx.get(hb, -1) if hskel == skel else -1
+	if hold_bone < 0:
+		hold_bone = hskel.find_bone(hb)
+	if hold_bone < 0:
+		push_error("motion_check: hold_hand not found: " + hb)
+		e_hold = null
+		return false
+	hold_chains = Grip.finger_chains(hskel, hold_bone)
+	var touch: Array = S.touch
+	if touch.is_empty() and S.grip != "":
+		touch = Array((load(S.grip) as Resource).get("touch_tips"))
+	for c in hold_chains:
+		if touch.is_empty() or touch.has(hskel.get_bone_name(c[-1])):
+			hold_tips[c[-1]] = true
+	if hskel != skel:   # read it when its own rig has finished posing
+		hskel.skeleton_updated.connect(func(): own_hold = _hold_read())
+	print("MOTION_CHECK hold hand=", hskel.get_bone_name(hold_bone), " fingers=", hold_chains.size(),
+		" touching=", hold_tips.size(), " skeleton=", hskel.name)
+	return true
+
+
+## The held object relative to the hand, and how far each finger's last segment is from its surface.
+func _hold_read() -> Dictionary:
+	if e_hold == null:
+		return {}
+	var o = _ev(e_hold, null)
+	if not (o is Node3D) or not (o as Node3D).is_inside_tree():
+		return {}
+	if hskel == null and not _hold_setup():
+		return {}
+	if o != hold_obj:
+		hold_obj = o
+		hold_surf = Surface.build(o)
+	var hx := hskel.global_transform * hskel.get_bone_global_pose(hold_bone)
+	var ox: Transform3D = (o as Node3D).global_transform
+	var inv := ox.affine_inverse() * hskel.global_transform
+	var gaps := {}
+	for c in hold_chains:
+		var seg := _finger_seg(c)
+		var best := INF
+		for k in 5:
+			best = minf(best, hold_surf.distance(inv * seg[0].lerp(seg[1], k / 4.0)))
+		gaps[c[-1]] = best - float(S.finger_radius)
+	var pts := {}
+	for c in hold_chains:
+		pts[c[-1]] = hskel.global_transform * (_finger_seg(c)[1] as Vector3)
+	return {"rel": hx.affine_inverse() * ox, "gaps": gaps, "obj": ox, "tips": pts}
+
+
+func _finger_seg(chain: Array) -> Array:
+	return load("res://addons/motion_check/grip/mc_curl.gd")._segment(hskel, chain, chain.size() - 1)
+
+
+## First-person view: which parts come too close to the camera (clip through the near plane / the head) and which
+## parts that should stay in view are off screen.
+func _fp_read(p: Dictionary) -> Dictionary:
+	var ci_ := cam.global_transform.affine_inverse()
+	var proj := cam.get_camera_projection()
+	var near := cam.near + float(S.fp_near)
+	var pts := {}
+	for r in S.fp_clip:
+		if p.has(r):
+			pts[r] = p[r]
+	if own_hold.has("obj"):
+		var ox: Transform3D = own_hold.obj
+		pts["hold"] = ox.origin
+		for t in own_hold.tips:
+			pts[hskel.get_bone_name(t)] = own_hold.tips[t]
+		if hold_surf and hold_surf.tris.size() > 0:   # the object's far corners
+			var bb := AABB(hold_surf.tris[0], Vector3.ZERO)
+			for v in hold_surf.tris:
+				bb = bb.expand(v)
+			for k in 8:
+				pts["hold_corner%d" % k] = ox * bb.get_endpoint(k)
+	var clip := []
+	var off := []
+	var safe := 1.0 - 2.0 * float(S.fp_safe)
+	for n in pts:
+		var c: Vector3 = ci_ * (pts[n] as Vector3)
+		var depth := -c.z
+		var v4: Vector4 = proj * Vector4(c.x, c.y, c.z, 1.0)
+		var ndc := Vector2(v4.x, v4.y) / v4.w if absf(v4.w) > 1e-6 else Vector2(9, 9)
+		if depth < near and ((depth > 0.0 and absf(ndc.x) < 1.1 and absf(ndc.y) < 1.1) or (depth <= 0.0 and Vector2(c.x, c.y).length() < 0.12)):
+			clip.append([n, depth])
+		var keep: bool = S.fp_keep.has(n) or (S.fp_keep.has("hold") and n == "hold")
+		if keep and (depth <= 0.0 or absf(ndc.x) > safe or absf(ndc.y) > safe):
+			off.append([n, minf(maxf(absf(ndc.x), absf(ndc.y)), 9.0) if depth > 0.0 else 9.0])
+	return {"clip": clip, "off": off}
+
+
+func _analyse_hold() -> void:
+	var n := samples.size()
+	var off := {}
+	var inn := {}
+	var slip := []
+	var turn := []
+	var ref = null
+	var clip := {}
+	var offs := {}
+	for i in n:
+		var s: Dictionary = samples[i]
+		if s.has("hold"):
+			var h: Dictionary = s.hold
+			for t in h.gaps:
+				if not hold_tips.has(t):
+					continue
+				var g: float = h.gaps[t]
+				if g > float(S.touch_gap):
+					if not off.has(t): off[t] = []
+					off[t].append([i, g * 100.0])
+				elif g < -float(S.touch_in):
+					if not inn.has(t): inn[t] = []
+					inn[t].append([i, -g * 100.0])
+			var rel: Transform3D = h.rel
+			if ref == null:
+				ref = rel
+			var dpos := (rel.origin - (ref as Transform3D).origin).length()
+			var dang := rad_to_deg(rel.basis.orthonormalized().get_rotation_quaternion().angle_to(
+				(ref as Transform3D).basis.orthonormalized().get_rotation_quaternion()))
+			if dpos > float(S.slip_tol):
+				slip.append([i, dpos * 100.0])
+			if dang > float(S.slip_deg):
+				turn.append([i, dang])
+		else:
+			ref = null
+		if s.has("fp"):
+			for c in s.fp.clip:
+				if not clip.has(c[0]): clip[c[0]] = []
+				clip[c[0]].append([i, c[1] * 100.0])
+			for o in s.fp.off:
+				if not offs.has(o[0]): offs[o[0]] = []
+				offs[o[0]].append([i, o[1]])
+	for t in off:
+		_add_runs("FINGER_OFF", hskel.get_bone_name(t), off[t], " cm off the object", "%.1f", 2)
+	for t in inn:
+		_add_runs("FINGER_IN", hskel.get_bone_name(t), inn[t], " cm inside the object", "%.1f", 2)
+	_add_runs("SLIP", "held object", slip, " cm in the hand", "moved %.1f", 2)
+	_add_runs("SLIP", "held object", turn, " deg in the hand", "turned %.0f", 2)
+	for k in clip:
+		_add_runs("CAM_CLIP", k, clip[k], " cm from the camera", "%.0f")
+	for k in offs:
+		_add_runs("OFFSCREEN", k, offs[k], " (1 = screen edge)", "at %.2f", 2)
+
+
 func _analyse_feet(tele: Dictionary) -> void:
 	var n := samples.size()
 	var fl := []

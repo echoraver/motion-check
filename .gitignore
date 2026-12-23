@@ -2,3 +2,4 @@
 /motion_check_out/
 *.tmp
 _moved_aside/
+*.import

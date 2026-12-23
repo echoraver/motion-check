@@ -12,6 +12,9 @@ It runs hidden from the command line (no clicking, no recording) and gives you:
 - **trails, onion skin and a speed graph** with a bar for each held button, so a button mash lines up with the body;
 - **a report** (text, JSON and one HTML page) with every flag, worst first, and a row for every clip change;
 - **pass/fail rules** with an exit code, so a CI job can block a broken animation.
+- **grips for held items**: save a hand's grip on an object once (posed by hand, or with **auto-curl**, which closes
+  each finger on its hinge until it touches), reuse it under any clip, and check it: fingers off or inside the object,
+  the object slipping in the hand, and in first person, hands clipping the camera or the item leaving the screen.
 
 ![Ghost check: the game raises the arms to the sides, the source clip raises them forward](docs/ghost_wrong_pose.png)
 
@@ -56,5 +59,10 @@ godot --headless --path . --script res://demo/run_tests.gd
 | `aim_mash_snap` | a button mash that snaps between clips is caught |
 | `aim_mash_smooth` | the same mash done right (reversing from where it is) passes |
 | `ghost_wrong_pose` | a pose that differs from the source animation is caught by the ghost |
+| `hold_walk_aim` | a flashlight held with an auto-curled grip stays in the fingers through walk and aim |
+| `hold_off` | fingers floating off the held object are caught |
+| `hold_lag` | a held object slipping in the hand is caught |
+| `fp_aim` | first person: the raised light stays on screen and clear of the camera |
+| `fp_cam_clip` | first person: hands passing through the camera are caught |
 
 Godot 4.4 or newer (tested on 4.7). MIT licence.

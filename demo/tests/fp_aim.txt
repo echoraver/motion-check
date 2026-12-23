@@ -1,0 +1,6 @@
+# first person: hold the light, raise it to aim and hold it there
+5  eval hold()
+30 mark
+35 press aim
++70 release aim
++30 end

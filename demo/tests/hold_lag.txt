@@ -1,0 +1,7 @@
+# hold the light, walk, stop, raise to aim and hold, lower
+5  eval hold("lag")
+30 mark
+40 hold walk 90
++100 press aim
++60 release aim
++40 end

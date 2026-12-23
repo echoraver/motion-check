@@ -42,6 +42,10 @@ pictures are taken (`strip.png`, `worst.png` and the ghost picture need a render
 | STRETCH | a limb bone longer or shorter than usual (bad retarget, IK pulling) | `stretch_tol` (4%) |
 | FOLD / KNEE_BACK | elbow or knee closed under `fold_min` degrees / a knee bending the wrong way | `fold_min` (20), `knee_back` (2 cm) |
 | DIFF | a part further than `diff_tol` from run B (A/B, or left vs right with `mirror=true`) | `compare`, `mirror`, `diff_tol` (8 cm) |
+| FINGER_OFF / FINGER_IN | a finger that should touch the held object is more than `touch_gap` off its surface / more than `touch_in` inside it | `hold`, `touch` or `grip`, `touch_gap` (1 cm), `touch_in` (6 mm), `finger_radius` (9 mm) |
+| SLIP | the held object moves more than `slip_tol` or turns more than `slip_deg` in the hand (compared with the first held frame) | `slip_tol` (1 cm), `slip_deg` (4) |
+| CAM_CLIP | first person (`fp=true`): a hand, forearm, finger or the held object comes closer to the camera than its near plane + `fp_near` | `fp_clip`, `fp_near` (4 cm) |
+| OFFSCREEN | first person: something in `fp_keep` (default the held object) leaves the screen (`fp_safe` margin) | `fp_keep`, `fp_safe` (3%), `fp_when` |
 
 **Transitions:** set `state` (an expression; an Animation it returns is named from the character's AnimationPlayers /
 Trees and `state_lib`; an Array is joined) and every change is listed with the biggest one-frame jump just around it.
@@ -72,12 +76,36 @@ The numbers catch glitches. Whether smooth motion *looks* right is still a perso
 | `compare`, `mirror` | another run's `report.json` to compare against (it holds the run's track in his own space); `mirror=true` mirrors it left-right |
 | `fail_on` | pass/fail rules: most flags allowed per kind, minor ones don't count, `"*"` for the rest. `{"POP": 0, "CLIP": 0, "*": 3}`. A fail exits with code 1, for CI |
 | `html` | write report.html (default on) |
+| `only` | report only these kinds of flag, e.g. `["FINGER_OFF", "SLIP"]` |
+| `hold`, `hold_hand`, `hold_skeleton`, `hold_when` | the held object (an expression, e.g. `find_child("Light", true, false)`), the hand holding it (part or bone name), its skeleton if it isn't the body's (first-person arms; an expression) and when it counts as held |
+| `grip`, `touch` | a saved grip (its fingers that touched are the ones checked) or a list of fingertip bones that must touch; default every finger |
+| `fp`, `fp_when`, `fp_clip`, `fp_keep` | first-person checks with the `camera`; when they count; parts checked for clipping; parts that must stay on screen |
 
 Parts are named `hips chest head l_upperarm l_forearm l_hand r_upperarm r_forearm r_hand l_thigh l_calf l_foot l_toe
 r_thigh r_calf r_foot r_toe`.
 
 Expressions are Godot `Expression`s run on the character node, with `keys` (Dictionary of actions the script holds),
 `f` (frames since `mark`) and `t` (seconds since `mark`).
+
+## Grips (hands holding things)
+
+A **grip** (`MCGripPose`, a `.tres`) is one hand's finger pose for one kind of object, plus where the object sits in
+the hand. Make it once per object (flashlight, pistol, can, door handle) and reuse it under any clip.
+
+1. Make a scene with your character and the object placed in its hand. Pose the fingers in the editor if you like.
+2. Save the grip (hidden, no window). `curl=true` closes every finger on its hinge until it touches the object's surface
+   (no twisting: every joint of a finger turns about the same axis); `curl=open` starts from open fingers:
+
+```
+godot --headless --path . --script res://addons/motion_check/grip/grip_tool.gd -- \
+      scene=res://hands/flashlight_pose.tscn hand=hand_r object=Flashlight out=res://grips/flashlight.tres curl=true
+```
+
+3. In game: add an **MCGripHand** node under the Skeleton3D (after the animation), set its `grip`, and its `object` to
+   the held item. Each frame it sets the finger bones from the grip and puts the object in the palm. Arm and wrist
+   still come from the clip. It is a few rotations a frame, no physics, and looks only (nothing to send over a network).
+4. Check it with `hold=` (and `grip=`) in a Motion Check config through every move: FINGER_OFF/IN and SLIP flag any
+   frame where it goes wrong. `demo/make_grip.gd` and `demo/tests/hold_*.cfg` are a worked example.
 
 ## Pass/fail
 
