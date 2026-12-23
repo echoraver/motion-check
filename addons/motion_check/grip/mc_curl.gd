@@ -9,6 +9,8 @@ const Surface := preload("mc_surface.gd")
 
 ## Per finger joint, how much it closes relative to the first one (proximal, middle, distal).
 const RATIOS := [1.0, 1.15, 0.8, 0.7]
+## The most a joint opens (bends back) to get out of the object. A real finger barely bends backwards.
+const MAX_OPEN := 40.0
 
 
 ## skel and object must be in the scene tree. Returns {bone name: closed degrees} and the tips that touched.
@@ -36,7 +38,10 @@ static func _curl_chain(skel: Skeleton3D, chain: Array, surf, inv: Transform3D, 
 	var seg0 := _segment(skel, chain, 0)
 	var dir: Vector3 = (seg0[1] - seg0[0]).normalized()
 	var mid: Vector3 = (seg0[0] + seg0[1]) * 0.5
-	var near: Vector3 = inv.affine_inverse() * (surf.query(inv * mid)[1] as Vector3)
+	var q: Array = surf.query(inv * mid)
+	var near: Vector3 = inv.affine_inverse() * (q[1] as Vector3)
+	if q[0] >= surf.far_distance():   # nothing close yet: bend towards the middle of the object
+		near = inv.affine_inverse() * surf.centre()
 	var to := near - mid
 	to -= dir * to.dot(dir)
 	if to.length() < 1e-5:
@@ -54,14 +59,18 @@ static func _curl_chain(skel: Skeleton3D, chain: Array, surf, inv: Transform3D, 
 		var free := chain.slice(start)
 		var t_max := max_deg / RATIOS[0]
 		var f0 := _clearance(skel, chain, start, surf, inv, clear)
-		if f0[0] <= 0.0:   # already in the object: open until clear, then stop the touching segment there
+		if f0[0] <= 0.0:   # already in the object: open this joint a little (never far back), then move on
+			var b0: int = chain[start]
 			var t_open := 0.0
-			while t_open > -45.0 and _clearance(skel, chain, start, surf, inv, clear)[0] <= 0.0:
+			while t_open > -MAX_OPEN and _clearance(skel, chain, start, surf, inv, clear)[0] <= 0.0:
 				t_open -= 2.0
-				_turn(skel, free, base, local, ang, t_open)
-			_lock(ang, free, start, t_open)
+				_turn(skel, [b0], base, local, ang, t_open)
+			if _clearance(skel, chain, start, surf, inv, clear)[0] > 0.0:
+				ang[b0] += t_open
+			else:
+				_turn(skel, [b0], base, local, ang, 0.0)   # opening doesn't free it: leave it, say so
 			touched = true
-			start = start + int(f0[1]) + 1
+			start += 1
 			continue
 		# step closed until something touches, then halve the step back and forth to the contact
 		var lo := 0.0

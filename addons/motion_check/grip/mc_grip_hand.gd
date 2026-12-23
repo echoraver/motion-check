@@ -5,7 +5,7 @@ extends SkeletonModifier3D
 ## the palm. Add it as a child of the Skeleton3D, after the AnimationPlayer/Tree. Only the finger bones change.
 ## Cheap: a handful of rotations a frame, no physics. Looks only: nothing here needs to go over the network.
 
-@export var grip: MCGripPose
+@export var grip: Resource   ## an MCGripPose (.tres); typed loosely so it works before the editor has registered the class
 @export var object: NodePath          ## the held object; left empty, only the fingers are posed
 @export var move_object := true       ## place the object in the hand each frame (off if something else parents it)
 @export_range(0.0, 1.0) var weight := 1.0

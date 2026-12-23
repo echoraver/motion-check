@@ -15,7 +15,7 @@ extends Resource
 
 ## Read the grip off a posed skeleton: the hand's finger bones (all bones under the hand when bones is empty) and the
 ## object's place relative to the hand.
-static func capture(skel: Skeleton3D, hand: String, object: Node3D, finger_bones := PackedStringArray()) -> MCGripPose:
+static func capture(skel: Skeleton3D, hand: String, object: Node3D, finger_bones := PackedStringArray()) -> Resource:
 	var g = load("res://addons/motion_check/grip/mc_grip_pose.gd").new()
 	g.hand_bone = hand
 	var h := skel.find_bone(hand)
@@ -32,11 +32,14 @@ static func capture(skel: Skeleton3D, hand: String, object: Node3D, finger_bones
 	return g
 
 
-## Finger chains under a hand bone, each [proximal, ..., distal] bone indices. Metacarpals (other than the thumb's)
-## are left out unless with_metacarpals: they barely bend in a real hand.
+## Finger chains under a hand bone, each [proximal, ..., distal] bone indices. Only bones named like fingers count
+## (thumb, index, middle, ring, pinky/little), so weapon or IK bones parented to the hand are left alone. Metacarpals
+## (other than the thumb's) are left out unless with_metacarpals: they barely bend in a real hand.
 static func finger_chains(skel: Skeleton3D, hand: int, with_metacarpals := false) -> Array:
 	var out := []
 	for c in skel.get_bone_children(hand):
+		if not _is_finger(skel.get_bone_name(c)):
+			continue
 		var chain := []
 		var b := c
 		while b >= 0:
@@ -48,6 +51,14 @@ static func finger_chains(skel: Skeleton3D, hand: int, with_metacarpals := false
 		if chain.size() > 0:
 			out.append(chain)
 	return out
+
+
+static func _is_finger(n: String) -> bool:
+	n = n.to_lower()
+	for w in ["thumb", "index", "middle", "ring", "pinky", "little"]:
+		if n.contains(w):
+			return true
+	return false
 
 
 ## Pose the fingers (weight 1 = the grip exactly, less blends from whatever the clip has).

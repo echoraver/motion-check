@@ -108,6 +108,14 @@ func query(p: Vector3) -> Array:
 	return [dist if (p - best_p).dot(norms[best_t]) >= 0.0 else -dist, best_p]
 
 
+## The middle of the object's surface (average of its corners), in its own space.
+func centre() -> Vector3:
+	var c := Vector3.ZERO
+	for v in tris:
+		c += v
+	return c / maxf(1.0, float(tris.size()))
+
+
 func distance(p: Vector3) -> float:
 	return query(p)[0]
 
