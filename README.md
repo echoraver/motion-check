@@ -57,4 +57,4 @@ godot --headless --path . --script res://demo/run_tests.gd
 | `aim_mash_smooth` | the same mash done right (reversing from where it is) passes |
 | `ghost_wrong_pose` | a pose that differs from the source animation is caught by the ghost |
 
-Godot 4.4 or newer (tested on 4.7). MIT licence.
+Godot 4.4 or newer (tested on 4.7). Public domain (CC0 1.0): use it for anything, no credit needed.
