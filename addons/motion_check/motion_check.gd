@@ -39,7 +39,7 @@ var S := {
 	"ghost_bones": "auto", "ghost_tol": 0.12, "ghost_yaw_tol": 20.0, "ghost_mesh": true, "own_sticks": true,
 	"bone_map": "", "ghost_bone_map": "",
 	"trails": ["l_hand", "r_hand", "head", "l_toe", "r_toe"], "trail_len": 24, "onion": 2, "onion_step": 6,
-	"graph": true, "html": true, "fail_on": {}, "expect": {},
+	"graph": true, "html": true, "fail_on": {}, "expect": {}, "expect_broken": false,
 	"on_floor": "", "float_h": 0.08, "float_frames": 4, "sink_h": 0.03,
 	"stretch_tol": 0.04, "fold_min": 20.0, "knee_back": 0.02,
 	"state": "", "state_lib": "",
@@ -114,11 +114,48 @@ var strip_vp: SubViewport
 var flags := []
 var marks := {}               # frame -> [{kind, role, value, text}] for the tiles: what was measured on that frame
 var report_lines := []
+## Problems that make the whole run untrustworthy, so it always fails (with or without rules): script errors while
+## the run is going (a character script that doesn't compile still spawns, just without its code) and setting
+## expressions that can't be read. Each entry is one line for the report.
+var broken := []
+var _log: ErrLog
+var _exprs: Array[Expression] = []
+
+
+## Catches script errors (parse, compile, runtime) from anywhere in the run.
+class ErrLog extends Logger:
+	var counts := {}
+	var _m := Mutex.new()
+
+	func _log_error(function: String, file: String, line: int, code: String, rationale: String, _editor_notify: bool,
+			error_type: int, _backtraces: Array[ScriptBacktrace]) -> void:
+		var msg := rationale if rationale != "" else code
+		if error_type != ERROR_TYPE_SCRIPT and not msg.contains("Failed to load script"):
+			return
+		var k := "%s (%s:%d %s)" % [msg, file.get_file(), line, function]
+		_m.lock()
+		if k in counts:
+			counts[k] += 1
+		elif counts.size() < 20:
+			counts[k] = 1
+		_m.unlock()
+
+	## One line per different error, with how many times it happened.
+	func lines() -> PackedStringArray:
+		var out := PackedStringArray()
+		for k in counts:
+			out.append(k + ("" if counts[k] == 1 else " x%d" % counts[k]))
+		return out
+
+	func _log_message(_message: String, _error: bool) -> void:
+		pass
 var refs := []                # reference Images
 var notes := ""
 
 
 func _initialize() -> void:
+	_log = ErrLog.new()
+	OS.add_logger(_log)
 	nopix = DisplayServer.get_name() == "headless"
 	_load_settings()
 	fps = float(Engine.physics_ticks_per_second)
@@ -158,7 +195,10 @@ func _expr(src: String) -> Expression:
 	var e := Expression.new()
 	if e.parse(src, PackedStringArray(["keys", "f", "t"])) != OK:
 		push_error("motion_check: bad expression '%s': %s" % [src, e.get_error_text()])
+		broken.append("Setting expression doesn't parse: %s (%s)" % [src, e.get_error_text()])
 		return null
+	e.set_meta(&"src", src)
+	_exprs.append(e)
 	return e
 
 
@@ -166,7 +206,17 @@ func _ev(e: Expression, fallback: Variant) -> Variant:
 	if e == null:
 		return fallback
 	var v = e.execute([held, f - mark_f, (f - mark_f) / fps], ch, false)
-	return fallback if e.has_execute_failed() else v
+	# Something made during the run (a held light, say) can't be read before it exists, so a failure only counts if the
+	# expression never works all run, or stops working after it did.
+	if e.has_execute_failed():
+		if not e.has_meta(&"failed"):
+			e.set_meta(&"failed", "first at f%d: %s (%s)" % [f, e.get_meta(&"src", "?"), e.get_error_text()])
+			if e.has_meta(&"ok"):
+				broken.append("Setting expression stopped working, " + str(e.get_meta(&"failed")))
+		return fallback
+	if not e.has_meta(&"ok"):
+		e.set_meta(&"ok", true)
+	return v
 
 
 # ---------------------------------------------------------------- scene
@@ -1361,6 +1411,17 @@ func _process(_d: float) -> bool:
 		if best_f >= 0:
 			shots[best_f].save_png(out.path_join("worst.png"))
 	verdict = Report.judge(flags, S.fail_on, S.expect)
+	for e in _exprs:
+		if e.has_meta(&"failed") and not e.has_meta(&"ok"):
+			broken.append("Setting expression never worked, " + str(e.get_meta(&"failed")))
+	for m in _log.lines():
+		broken.append("SCRIPT ERROR: " + m)
+	if bool(S.expect_broken):   # self-test: the run is meant to be caught as broken
+		verdict = [not broken.is_empty(), [] if not broken.is_empty() else ["expected a broken run, found nothing wrong"]]
+		print("MOTION_CHECK broken lines: ", broken)
+	elif not broken.is_empty():   # the run itself can't be trusted: fail whatever the rules say
+		verdict = [false, ["broken run: " + "; ".join(broken)] + Array(verdict[1])]
+		report_lines.push_front("BROKEN RUN, results can't be trusted:\n  " + "\n  ".join(broken))
 	_write_report(out, strip)
 	if bool(S.html):
 		var rp := []
@@ -1370,11 +1431,11 @@ func _process(_d: float) -> bool:
 		var st := ""
 		for k in S:
 			st += "%s = %s\n" % [k, var_to_str(S[k])]
-		Report.html(out, {"name": S.name, "passed": verdict[0], "why": verdict[1], "has_rules": not (S.fail_on.is_empty() and S.expect.is_empty()),
+		Report.html(out, {"name": S.name, "passed": verdict[0], "why": verdict[1], "has_rules": not (S.fail_on.is_empty() and S.expect.is_empty() and broken.is_empty()),
 			"what": "%d frames from f%d, camera %s, ghost %s" % [samples.size(), samples[0].f if samples.size() else 0,
 				S.camera, S.ghost_fbx.get_file() if S.ghost_fbx != "" else "none"],
 			"notes": notes, "refs": rp, "summary": report_lines, "transitions": transitions, "flags": flags, "settings": st})
-	if not (S.fail_on.is_empty() and S.expect.is_empty()):
+	if not (S.fail_on.is_empty() and S.expect.is_empty()) or not broken.is_empty() or bool(S.expect_broken):
 		print("MOTION_CHECK ", "PASS" if verdict[0] else "FAIL " + ", ".join(verdict[1]))
 	quit(0 if verdict[0] else 1)
 	return true

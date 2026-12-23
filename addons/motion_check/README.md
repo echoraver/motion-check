@@ -114,6 +114,11 @@ every kind not named). `expect={"POP": 1}` is the other way round: the run fails
 the kind are found, for tests that plant a glitch on purpose. A failed run prints `MOTION_CHECK FAIL ...` and exits
 with code 1.
 
+A **broken run** always fails, with or without rules: any script error while it runs (a character script that doesn't
+compile still spawns, just without its code, so its moves would look "clean"), or a setting expression that never works (one that
+works once something exists, like a held light made mid-run, is fine) or stops working. The report and the `MOTION_CHECK FAIL broken run: ...` line list each error once, with how many times it
+happened. `expect_broken=true` turns that round, for tests that plant one.
+
 ## Input script
 
 One command per line: `<frame> <command> [args]`. A frame of `+N` means N frames after the line above. `#` starts a comment.

@@ -64,5 +64,7 @@ godot --headless --path . --script res://demo/run_tests.gd
 | `hold_lag` | a held object slipping in the hand is caught |
 | `fp_aim` | first person: the raised light stays on screen and clear of the camera |
 | `fp_cam_clip` | first person: hands passing through the camera are caught |
+| `broken_script` | a character script error fails the run instead of a clean PASS |
+| `broken_expression` | a setting expression that can't be read fails the run |
 
 Godot 4.4 or newer (tested on 4.7). MIT licence.
