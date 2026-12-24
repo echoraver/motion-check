@@ -453,6 +453,10 @@ func _run(c: Array) -> void:
 # ---------------------------------------------------------------- per frame
 
 func _pre_draw() -> void:
+	# A check run never holds the mouse: a game character that captures it would clip the real cursor (Windows' clip
+	# is system-wide, even from a hidden window). Put back at the end of every frame, after anything that set it.
+	if Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if ending:
 		return
 	_place_camera()
